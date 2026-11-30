@@ -1,85 +1,109 @@
-// Screenshot scenes behind ?shot=cover|fight|special|end (with &seed=N).
-// Each scene plays the real rules forward from a fresh match with scripted
-// pads, so the frame is what a short game really looks like and the same
-// seed always gives the same frame. The four scenes match shots.json:
-//   cover   — title screen over a CPU-vs-CPU attract fight
-//   fight   — mid-round punch connecting, range overlay on
-//   special — a Neon Bolt in flight while the other fighter kicks
-//   end     — match-end winner screen, KAI takes it 2–1
+// shots.js — deterministic screenshot staging for shots.json.
+// ?shot=cover|fight|special|end&seed=N places the world in the exact scene
+// each screenshot shows, so the pictures are real renders of this code:
+// cover = title over an attract fight, fight = punch connecting with the
+// range overlay, special = Neon Bolt in flight, end = KAI WINS 2–1.
 
-import { STEP } from './config.js';
-import { SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { createWorld, stepWorld } from './world.js';
+import { emptyInput } from './input.js';
 
-const IDLE = { left: false, right: false, block: false, jump: false, punch: false, kick: false, special: false };
-const pad = (patch) => ({ ...IDLE, ...patch });
+export const SHOT_NAMES = ['cover', 'fight', 'special', 'end'];
 
-function steps(world, count, p1, p2) {
-  for (let i = 0; i < count; i += 1) world.step(STEP, p1, p2, false);
+function idlePair() {
+  return [emptyInput(), emptyInput()];
 }
 
-/** Walk both fighters toward each other until they are in punch range. */
-function closeDistance(world) {
-  for (let i = 0; i < 400; i += 1) {
-    const [a, b] = world.state.fighters;
-    const gap = Math.abs((b.x + 27) - (a.x + 27));
-    if (gap <= 130) break;
-    world.step(STEP, pad({ right: true }), pad({ left: true }), false);
-  }
+function runSteps(world, steps, inputs) {
+  for (let i = 0; i < steps; i++) stepWorld(world, inputs);
 }
 
-export function stageShot(name, world) {
+function toFightPhase(world) {
+  // Intro lasts 75 steps; step just past it into the fight phase.
+  runSteps(world, 80, idlePair());
+}
+
+export function buildShotWorld(name, seed) {
   if (name === 'cover') {
-    world.resetMatch('versus');
-    for (let i = 0; i < 240; i += 1) world.step(STEP, IDLE, IDLE, true);
-    return { screen: SCREEN_TITLE, showRanges: false };
+    const world = createWorld(seed, 'attract');
+    runSteps(world, 240, idlePair());
+    return { world, view: { screen: 'title', showRanges: false, paused: false, muted: false } };
   }
-
-  world.resetMatch('versus');
-  // Skip the intro banner.
-  steps(world, 110, IDLE, IDLE);
-
   if (name === 'fight') {
-    closeDistance(world);
-    // A few exchanges so the health bars are mid-round, then a punch.
-    for (let round = 0; round < 3; round += 1) {
-      world.step(STEP, pad({ punch: true }), pad({ punch: true }), false);
-      steps(world, 42, IDLE, IDLE);
-      world.step(STEP, pad({ kick: true }), pad({ block: true }), false);
-      steps(world, 46, IDLE, IDLE);
-    }
-    closeDistance(world);
-    world.step(STEP, pad({ punch: true }), IDLE, false);
-    steps(world, 8, IDLE, IDLE); // freeze inside the punch's active frames
-    return { screen: SCREEN_PLAY, showRanges: true };
+    const world = createWorld(seed, '2p');
+    toFightPhase(world);
+    const [a, b] = world.fighters;
+    a.x = 560;
+    b.x = 560 + 108;
+    a.hp = 78;
+    a.ghostHp = 86;
+    b.hp = 64;
+    b.ghostHp = 64;
+    a.meter = 62;
+    b.meter = 38;
+    world.timer = 47;
+    // One jab from KAI, held until its active frames connect.
+    const punch = emptyInput();
+    punch.punch = true;
+    stepWorld(world, [punch, emptyInput()]);
+    runSteps(world, 7, idlePair());
+    return { world, view: { screen: 'play', showRanges: true, paused: false, muted: false } };
   }
-
   if (name === 'special') {
-    closeDistance(world);
-    for (let round = 0; round < 4; round += 1) {
-      world.step(STEP, pad({ kick: true }), pad({ punch: true }), false);
-      steps(world, 48, IDLE, IDLE);
-    }
-    // Back off, then fire a bolt while VEX kicks.
-    steps(world, 26, pad({ left: true }), pad({ right: true }));
-    const [a] = world.state.fighters;
-    a.meter = 100;
-    world.step(STEP, pad({ special: true }), pad({ kick: true }), false);
-    steps(world, 22, IDLE, IDLE); // bolt mid-flight
-    return { screen: SCREEN_PLAY, showRanges: false };
+    const world = createWorld(seed, '2p');
+    toFightPhase(world);
+    const [a, b] = world.fighters;
+    a.x = 380;
+    b.x = 880;
+    a.hp = 88;
+    a.ghostHp = 88;
+    b.hp = 71;
+    b.ghostHp = 71;
+    a.meter = 50;
+    b.meter = 55;
+    world.timer = 63;
+    const bolt = emptyInput();
+    bolt.special = true;
+    stepWorld(world, [bolt, emptyInput()]);
+    // Startup is 14 steps; run past launch so the bolt is mid-flight, and
+    // start VEX's roundhouse so both moves read in one frame.
+    runSteps(world, 16, idlePair());
+    const kick = emptyInput();
+    kick.kick = true;
+    stepWorld(world, [emptyInput(), kick]);
+    runSteps(world, 6, idlePair());
+    return { world, view: { screen: 'play', showRanges: false, paused: false, muted: false } };
   }
+  if (name === 'end') {
+    const world = createWorld(seed, '2p');
+    toFightPhase(world);
+    const [a, b] = world.fighters;
+    world.wins = [1, 1];
+    world.round = 3;
+    a.x = 560;
+    b.x = 678;
+    a.hp = 34;
+    a.ghostHp = 34;
+    b.hp = 5;
+    b.ghostHp = 5;
+    a.meter = 44;
+    b.meter = 20;
+    world.timer = 12;
+    const punch = emptyInput();
+    punch.punch = true;
+    stepWorld(world, [punch, emptyInput()]);
+    // Ride out hit-stop, the round-end pause, and into matchEnd.
+    runSteps(world, 240, idlePair());
+    return { world, view: { screen: 'play', showRanges: false, paused: false, muted: false } };
+  }
+  return null;
+}
 
-  // end: hand KAI two round wins with one round dropped, then the final KO.
-  const [a, b] = world.state.fighters;
-  a.roundsWon = 1;
-  b.roundsWon = 1;
-  world.state.round = 3;
-  closeDistance(world);
-  b.health = 6;
-  b.ghostHealth = 6;
-  world.step(STEP, pad({ punch: true }), IDLE, false);
-  steps(world, 12, IDLE, IDLE);
-  // Let the round-end and match-end phases play out.
-  for (let i = 0; i < 320 && world.state.phase !== 'matchEnd'; i += 1) world.step(STEP, IDLE, IDLE, false);
-  steps(world, 20, IDLE, IDLE);
-  return { screen: SCREEN_PLAY, showRanges: false };
+export function shotFromQuery(search) {
+  try {
+    const params = new URLSearchParams(search || '');
+    const name = params.get('shot');
+    return SHOT_NAMES.includes(name) ? name : null;
+  } catch {
+    return null;
+  }
 }

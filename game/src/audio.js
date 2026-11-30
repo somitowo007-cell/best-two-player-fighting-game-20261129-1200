@@ -1,66 +1,120 @@
-// Tiny generated sound effects (WebAudio, no files): whooshes, thuds,
-// block clinks, the projectile zap and the KO bell. Muted with M.
+// audio.js — generated WebAudio sound: no audio files, every effect is a
+// short oscillator or noise burst shaped by an envelope. Safe to construct
+// anywhere; without an AudioContext (headless tests) every call is a no-op.
 
 export function createAudio() {
-  let context = null;
+  let ctx = null;
+  let master = null;
   let muted = false;
 
   function ensure() {
-    if (context === null) {
-      const Ctor = window.AudioContext || window.webkitAudioContext;
-      if (!Ctor) return null;
-      context = new Ctor();
+    if (ctx) return true;
+    const AC = typeof globalThis !== 'undefined' ? globalThis.AudioContext || globalThis.webkitAudioContext : null;
+    if (!AC) return false;
+    try {
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = muted ? 0 : 0.35;
+      master.connect(ctx.destination);
+      return true;
+    } catch {
+      ctx = null;
+      return false;
     }
-    if (context.state === 'suspended') context.resume();
-    return context;
   }
 
-  function tone(freq, seconds, type, gain, slideTo) {
-    if (muted) return;
-    const ctx = ensure();
-    if (!ctx) return;
+  function tone(freq, endFreq, seconds, type, gainPeak) {
+    if (!ensure() || muted) return;
+    const t0 = ctx.currentTime;
     const osc = ctx.createOscillator();
-    const amp = ctx.createGain();
-    const now = ctx.currentTime;
+    const gain = ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), now + seconds);
-    amp.gain.setValueAtTime(gain, now);
-    amp.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
-    osc.connect(amp).connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + seconds);
+    osc.frequency.setValueAtTime(freq, t0);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + seconds);
+    gain.gain.setValueAtTime(gainPeak, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + seconds);
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(t0);
+    osc.stop(t0 + seconds + 0.02);
   }
 
-  function noise(seconds, gain, freq) {
-    if (muted) return;
-    const ctx = ensure();
-    if (!ctx) return;
+  function noise(seconds, gainPeak, filterFreq) {
+    if (!ensure() || muted) return;
+    const t0 = ctx.currentTime;
     const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
+    for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.value = freq;
-    const amp = ctx.createGain();
-    amp.gain.value = gain;
-    source.connect(filter).connect(amp).connect(ctx.destination);
-    source.start();
+    filter.frequency.value = filterFreq;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(gainPeak, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + seconds);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    src.start(t0);
+  }
+
+  function play(name) {
+    if (muted) return;
+    switch (name) {
+      case 'punch':
+        noise(0.08, 0.5, 900);
+        tone(180, 70, 0.08, 'square', 0.25);
+        break;
+      case 'kick':
+        noise(0.12, 0.6, 600);
+        tone(140, 50, 0.12, 'square', 0.3);
+        break;
+      case 'hit':
+        noise(0.1, 0.7, 1200);
+        tone(320, 90, 0.1, 'sawtooth', 0.3);
+        break;
+      case 'block':
+        tone(520, 380, 0.07, 'triangle', 0.3);
+        break;
+      case 'bolt':
+        tone(880, 220, 0.22, 'sawtooth', 0.25);
+        noise(0.18, 0.3, 2400);
+        break;
+      case 'jump':
+        tone(300, 620, 0.12, 'sine', 0.18);
+        break;
+      case 'land':
+        noise(0.05, 0.25, 400);
+        break;
+      case 'ko':
+        tone(400, 40, 0.6, 'sawtooth', 0.4);
+        noise(0.4, 0.5, 500);
+        break;
+      case 'round':
+        tone(660, 660, 0.12, 'square', 0.2);
+        setTimeout(() => tone(990, 990, 0.16, 'square', 0.2), 130);
+        break;
+      case 'select':
+        tone(740, 880, 0.08, 'triangle', 0.22);
+        break;
+      default:
+        break;
+    }
   }
 
   return {
-    toggleMute() { muted = !muted; return muted; },
-    isMuted() { return muted; },
-    whoosh() { noise(0.12, 0.12, 900); },
-    hit() { tone(150, 0.12, 'square', 0.16, 60); noise(0.08, 0.14, 500); },
-    block() { tone(700, 0.06, 'triangle', 0.1, 500); },
-    zap() { tone(900, 0.22, 'sawtooth', 0.09, 180); },
-    jump() { tone(300, 0.12, 'sine', 0.06, 520); },
-    ko() { tone(520, 0.5, 'triangle', 0.18, 130); noise(0.3, 0.12, 300); },
-    bell() { tone(880, 0.35, 'sine', 0.12); tone(1320, 0.3, 'sine', 0.06); },
-    select() { tone(660, 0.08, 'square', 0.07, 880); },
+    play,
+    resume() {
+      if (ensure() && ctx.state === 'suspended') ctx.resume();
+    },
+    setMuted(value) {
+      muted = Boolean(value);
+      if (master) master.gain.value = muted ? 0 : 0.35;
+    },
+    get muted() {
+      return muted;
+    },
   };
 }
